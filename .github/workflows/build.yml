@@ -36,7 +36,16 @@ jobs:
           $SDK/tools/bin/sdkmanager --sdk_root=$SDK "build-tools;34.0.0" "platform-tools"
           ls $SDK/build-tools
       - name: Build the APK
-        run: buildozer -v android debug
+        run: |
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tee build.log
+      - name: Show only the errors
+        if: failure()
+        run: |
+          echo "===== ERROR LINES ====="
+          grep -n -iE "error:|fatal error|failed|no such file|not found|undefined reference|exception" build.log | grep -iv "warning" | tail -40 || true
+          echo "===== LAST 40 LINES ====="
+          tail -40 build.log
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
