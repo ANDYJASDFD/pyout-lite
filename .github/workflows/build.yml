@@ -30,6 +30,10 @@ jobs:
             ~/.buildozer
             .buildozer
           key: buildozer-${{ hashFiles('buildozer.spec') }}
+      - name: Use the fixed debug signing key (so updates install over the old app)
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
       - name: First run (downloads the Android tools, may stop at build-tools)
         continue-on-error: true
         run: buildozer -v android debug
