@@ -1,4 +1,4 @@
-# PyOut Lite v0.4: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.5: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
 import json
@@ -102,6 +102,7 @@ class LiteApp(App):
         self.code.text = d['code']
         self.menu.text = 'Samples'
         self.set_out('From PyOut: %s\n' % d.get('name', ''))
+        self.pyname = d.get('name', '')
         self.from_pyout = True
         self.run_code()
 
@@ -142,6 +143,27 @@ class LiteApp(App):
         except Exception:
             pass
 
+    def finish(self):
+        """program is done: send what it printed to PyOut and go back to PyOut"""
+        if not self.from_pyout:
+            return
+        self.from_pyout = False
+        text = self.out.text
+        name = getattr(self, 'pyname', '')
+
+        def send():
+            try:
+                req = urllib.request.Request('http://127.0.0.1:8765/lite/done',
+                                             data=json.dumps({'name': name, 'text': text}).encode('utf-8'),
+                                             headers={'Content-Type': 'application/json'})
+                urllib.request.urlopen(req, timeout=3).read()
+            except Exception:
+                pass
+        t = threading.Thread(target=send, daemon=True)
+        t.start()
+        t.join(1.5)
+        self.go_pyout()
+
     def go_pyout(self):
         """open the PyOut app again (used by Back when the code came from PyOut)"""
         try:
@@ -168,6 +190,8 @@ class LiteApp(App):
             self.append(traceback.format_exc())
         finally:
             App.run, kivy.base.runTouchApp = real_run, real_touch
+        if self.from_pyout and getattr(self, 'shown', None) is None:
+            Clock.schedule_once(lambda dt: self.finish(), 0.3)      # no Kivy screen: done, go back
 
     def show_app(self, ua):
         """what App().run() does here: build the user's app and put it on screen"""
@@ -219,9 +243,7 @@ class LiteApp(App):
         if self.ui not in Window.children:
             Window.add_widget(self.ui)
         App._running_app = self
-        if self.from_pyout:
-            self.from_pyout = False
-            self.go_pyout()
+        self.finish()
 
     def on_key(self, window, key, *args):
         if key == 27 and getattr(self, 'shown', None) is not None:      # Android Back button

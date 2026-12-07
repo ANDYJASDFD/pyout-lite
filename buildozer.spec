@@ -4,7 +4,7 @@ package.name = pyoutlite
 package.domain = com.andy
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 0.4
+version = 0.5
 requirements = python3,kivy==2.3.0,plyer,pyjnius,android
 orientation = portrait
 fullscreen = 0
