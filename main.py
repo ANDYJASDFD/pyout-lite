@@ -1,8 +1,11 @@
-# PyOut Lite v0.2: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.3: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
+import json
 import sys
+import threading
 import traceback
+import urllib.request
 
 import kivy.base
 from kivy.app import App
@@ -47,13 +50,15 @@ class LiteApp(App):
             pass
         self.ui = BoxLayout(orientation='vertical', padding=6, spacing=6)
         bar = BoxLayout(size_hint=(1, None), height=sp(48), spacing=6)
-        self.menu = Spinner(text='Samples', values=list(SAMPLES), font_size=sp(15), size_hint=(0.42, 1))
+        self.menu = Spinner(text='Samples', values=list(SAMPLES), font_size=sp(15), size_hint=(0.34, 1))
         self.menu.bind(text=self.pick)
-        run = Button(text='Run', font_size=sp(18), background_color=(0.2, 0.7, 0.3, 1), size_hint=(0.28, 1))
-        clear = Button(text='Clear', font_size=sp(15), size_hint=(0.3, 1))
+        run = Button(text='Run', font_size=sp(18), background_color=(0.2, 0.7, 0.3, 1), size_hint=(0.22, 1))
+        clear = Button(text='Clear', font_size=sp(15), size_hint=(0.2, 1))
+        frompy = Button(text='From PyOut', font_size=sp(13), background_color=(0.25, 0.45, 0.9, 1), size_hint=(0.24, 1))
+        frompy.bind(on_release=lambda *_: self.pull(True))
         run.bind(on_release=self.run_code)
         clear.bind(on_release=lambda *_: self.set_out(''))
-        for w in (self.menu, run, clear):
+        for w in (self.menu, run, clear, frompy):
             bar.add_widget(w)
         self.code = TextInput(text=SAMPLES['Hello (text)'], font_name='RobotoMono-Regular', font_size=sp(14),
                               background_color=(0.16, 0.17, 0.22, 1), foreground_color=(1, 1, 1, 1),
@@ -72,6 +77,37 @@ class LiteApp(App):
         sys.stdout = sys.stderr = Out(self)
         Window.bind(on_keyboard=self.on_key)
         return self.ui
+
+    # ---- PyOut handoff: PyOut (Termux) leaves the code at http://127.0.0.1:8765/lite/code
+    def pull(self, last=False):
+        def work():
+            try:
+                url = 'http://127.0.0.1:8765/lite/code' + ('?last=1' if last else '')
+                d = json.loads(urllib.request.urlopen(url, timeout=3).read().decode('utf-8'))
+            except Exception as e:
+                if last:
+                    Clock.schedule_once(lambda dt: self.append('PyOut is not running (%s)\n' % e), 0)
+                return
+            if d.get('pending') and d.get('code'):
+                Clock.schedule_once(lambda dt: self.got(d), 0)
+        threading.Thread(target=work, daemon=True).start()
+
+    def got(self, d):
+        if getattr(self, 'shown', None) is not None:
+            self.back()
+        self.code.text = d['code']
+        self.menu.text = 'Samples'
+        self.set_out('From PyOut: %s\n' % d.get('name', ''))
+        self.run_code()
+
+    def on_start(self):
+        self.pull()
+
+    def on_pause(self):
+        return True
+
+    def on_resume(self):
+        self.pull()
 
     # ---- output box
     def append(self, s):
