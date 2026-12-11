@@ -1,20 +1,29 @@
-# PyOut Lite v0.5: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.6: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
+# scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
+# even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
+import ast
+import importlib.util
+import io
 import json
 import re
 import sys
 import threading
+import time
 import traceback
 import urllib.request
 
 import kivy.base
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.image import Image as CoreImage
 from kivy.core.window import Window
 from kivy.metrics import sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
@@ -25,6 +34,96 @@ SAMPLES = {'Hello (text)': '# Edit me, then press Run.\nprint("Hello from Python
 SAMPLES['GPS (plyer)'] = "from kivy.lang import Builder\nfrom plyer import gps\nfrom kivy.app import App\nfrom kivy.properties import StringProperty\nfrom kivy.clock import mainthread\n\nkv = '''\nBoxLayout:\n    orientation: 'vertical'\n    Label:\n        text: app.gps_location\n    Label:\n        text: app.gps_status\n    BoxLayout:\n        size_hint_y: None\n        height: '48dp'\n        padding: '4dp'\n        ToggleButton:\n            text: 'Start' if self.state == 'normal' else 'Stop'\n            on_state:\n                app.start(1000, 0) if self.state == 'down' else app.stop()\n'''\n\n\nclass GpsTest(App):\n    gps_location = StringProperty()\n    gps_status = StringProperty('Press Start to get GPS location updates')\n\n    def build(self):\n        try:\n            gps.configure(on_location=self.on_location, on_status=self.on_status)\n        except NotImplementedError:\n            self.gps_status = 'GPS is not available here'\n        return Builder.load_string(kv)\n\n    def start(self, minTime, minDistance):\n        gps.start(minTime, minDistance)\n\n    def stop(self):\n        gps.stop()\n\n    @mainthread\n    def on_location(self, **kwargs):\n        self.gps_location = '\\n'.join('{}={}'.format(k, v) for k, v in kwargs.items())\n\n    @mainthread\n    def on_status(self, stype, status):\n        self.gps_status = 'type={}\\n{}'.format(stype, status)\n\n\nGpsTest().run()\n"
 
 BG = (0.11, 0.12, 0.16, 1)
+
+RUNNER = 'http://127.0.0.1:8765'            # the PyOut runner in Termux
+LITE_MODS = {'kivy', 'plyer', 'jnius', 'android'}
+REMOTE_FILE = 'from_lite/lite_run.py'       # where the runner keeps the script Lite sends
+
+
+def http(path, data=None, timeout=3):
+    body = None if data is None else json.dumps(data).encode('utf-8')
+    req = urllib.request.Request(RUNNER + path, data=body, headers={'Content-Type': 'application/json'})
+    return urllib.request.urlopen(req, timeout=timeout).read()
+
+
+def lite_can_import(name):
+    if name in LITE_MODS or name in getattr(sys, 'stdlib_module_names', ()):
+        return True
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+def where_to_run(code):
+    """'lite' or 'termux'. A first-line comment wins; otherwise Termux if any import is missing in Lite."""
+    m = re.search(r'^\s*#\s*pyout\s*:\s*(desktop|lite)', code, re.M | re.I)
+    if m:
+        return 'termux' if m.group(1).lower() == 'desktop' else 'lite'
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return 'lite'                      # let Lite show the syntax error
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name.split('.')[0] for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names = [node.module.split('.')[0]]
+        for n in names:
+            if not lite_can_import(n):
+                return 'termux'
+    return 'lite'
+
+
+class FrameView(Image):
+    """Shows the picture the Termux runner draws (plots, OpenCV, pygame, windows) and forwards touches."""
+
+    def __init__(self, app, **kw):
+        super().__init__(fit_mode='contain', **kw)
+        self.app = app
+        self.last_move = 0
+
+    def to_frame(self, touch):
+        if not self.texture:
+            return None
+        tw, th = self.texture.size
+        nw, nh = self.norm_image_size
+        if nw <= 0 or nh <= 0:
+            return None
+        px = (touch.x - (self.center_x - nw / 2.0)) / nw * tw
+        py = (self.center_y + nh / 2.0 - touch.y) / nh * th
+        if 0 <= px <= tw and 0 <= py <= th:
+            return int(px), int(py)
+        return None
+
+    def send(self, kind, touch):
+        p = self.to_frame(touch)
+        if p is not None and self.app.remote:
+            self.app.post_event({'t': kind, 'x': p[0], 'y': p[1]})
+
+    def on_touch_down(self, touch):
+        if self.height > 1 and self.collide_point(*touch.pos) and self.to_frame(touch) is not None:
+            touch.grab(self)
+            self.send('down', touch)
+            return True
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            now = time.time()
+            if now - self.last_move > 0.04:
+                self.last_move = now
+                self.send('move', touch)
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            self.send('up', touch)
+            return True
+        return super().on_touch_up(touch)
 
 
 class Out:
@@ -73,11 +172,24 @@ class LiteApp(App):
         self.out.bind(texture_size=lambda w, v: setattr(w, 'height', max(v[1], 50)))
         self.scroll = ScrollView(size_hint=(1, 0.45))
         self.scroll.add_widget(self.out)
-        for w in (bar, self.code, self.scroll):
+        self.run_btn = run
+        self.frame = FrameView(self, size_hint=(1, None), height=0)
+        self.inrow = BoxLayout(size_hint=(1, None), height=0, spacing=6)
+        self.inbox = TextInput(multiline=False, hint_text='input() text...', font_size=sp(14),
+                               background_color=(0.16, 0.17, 0.22, 1), foreground_color=(1, 1, 1, 1))
+        self.inbox.bind(on_text_validate=lambda *_: self.send_stdin())
+        sendb = Button(text='Send', font_size=sp(14), size_hint=(0.22, 1))
+        sendb.bind(on_release=lambda *_: self.send_stdin())
+        self.inrow.add_widget(self.inbox)
+        self.inrow.add_widget(sendb)
+        for w in (bar, self.code, self.frame, self.scroll, self.inrow):
             self.ui.add_widget(w)
         self.backbtn = Button(text='< Back', font_size=sp(16), size_hint=(None, None), size=(sp(90), sp(44)),
                               pos_hint={'right': 1, 'top': 1}, background_color=(0.9, 0.35, 0.2, 0.9))
         self.backbtn.bind(on_release=self.back)
+        self.remote = False
+        self.gen = 0
+        self.last_ev = 0
         sys.stdout = sys.stderr = Out(self)
         Window.bind(on_keyboard=self.on_key)
         return self.ui
@@ -130,6 +242,9 @@ class LiteApp(App):
 
     # ---- running code
     def manual_run(self, *_):
+        if self.remote:
+            self.stop_remote()
+            return
         self.from_pyout = False
         self.run_code()
 
@@ -177,6 +292,10 @@ class LiteApp(App):
 
     def run_code(self, *_):
         self.set_out('')
+        self.show_frame(False)
+        if where_to_run(self.code.text) == 'termux':
+            self.run_remote(self.code.text)
+            return
         self.ask_permissions(self.code.text)
         real_run, real_touch = App.run, kivy.base.runTouchApp
         App.run = lambda ua: self.show_app(ua)
@@ -192,6 +311,124 @@ class LiteApp(App):
             App.run, kivy.base.runTouchApp = real_run, real_touch
         if self.from_pyout and getattr(self, 'shown', None) is None:
             Clock.schedule_once(lambda dt: self.finish(), 0.3)      # no Kivy screen: done, go back
+
+    # ---- Termux bridge (0.6): heavy scripts run in the PyOut runner, output comes back here
+    def run_remote(self, code):
+        self.gen += 1
+        gen = self.gen
+        self.append('[Needs libraries Lite does not carry. Running in the PyOut runner (Termux)...]\n')
+        send_code = code
+        if re.search(r'^\s*(?:import|from)\s+kivy', code, re.M) and not re.search(r'^\s*#\s*pyout\s*:\s*desktop', code, re.M | re.I):
+            send_code = '# pyout: desktop\n' + code            # keeps Kivy code in Termux (one extra first line)
+
+        def work():
+            try:
+                http('/files', timeout=2)
+            except Exception:
+                Clock.schedule_once(lambda dt: self.no_runner(), 0)
+                return
+            try:
+                http('/run', {'file': REMOTE_FILE, 'code': send_code}, timeout=8)
+            except Exception as e:
+                Clock.schedule_once(lambda dt: self.append('Could not start it in Termux: %s\n' % e), 0)
+                return
+            Clock.schedule_once(lambda dt: self.set_remote(True), 0)
+            n, misses = 0, 0
+            while gen == self.gen:
+                try:
+                    d = json.loads(http('/console?since=%d' % n, timeout=4).decode('utf-8'))
+                except Exception:
+                    misses += 1
+                    if misses > 5:
+                        Clock.schedule_once(lambda dt: self.append('\n[lost contact with the PyOut runner]\n'), 0)
+                        break
+                    time.sleep(0.5)
+                    continue
+                misses = 0
+                n = d.get('n', n)
+                if d.get('text'):
+                    Clock.schedule_once(lambda dt, t=d['text']: self.append(t), 0)
+                showing = bool(d.get('cam') or d.get('pg') or d.get('gui') or d.get('mpl'))
+                if showing:
+                    try:
+                        data = http('/frame', timeout=4)
+                        Clock.schedule_once(lambda dt, b=data: self.set_frame(b), 0)
+                    except Exception:
+                        pass
+                if not d.get('running'):
+                    break
+                time.sleep(0.12 if showing else 0.35)
+            if gen == self.gen:
+                Clock.schedule_once(lambda dt: self.set_remote(False), 0)
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_remote(self, on):
+        self.remote = on
+        self.run_btn.text = 'Stop' if on else 'Run'
+        self.run_btn.background_color = (0.85, 0.3, 0.25, 1) if on else (0.2, 0.7, 0.3, 1)
+        self.inrow.height = sp(44) if on else 0
+        if not on and self.from_pyout:
+            self.finish()
+
+    def stop_remote(self):
+        def work():
+            try:
+                http('/stop', {}, timeout=3)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def send_stdin(self):
+        text = self.inbox.text
+        self.inbox.text = ''
+
+        def work():
+            try:
+                http('/stdin', {'text': text}, timeout=3)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+        Clock.schedule_once(lambda dt: setattr(self.inbox, 'focus', True), 0.1)
+
+    def post_event(self, d):
+        if d.get('t') == 'move':
+            if getattr(self, 'ev_busy', False):
+                return
+        self.ev_busy = d.get('t') == 'move'
+
+        def work():
+            try:
+                http('/event', d, timeout=2)
+            except Exception:
+                pass
+            self.ev_busy = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_frame(self, data):
+        try:
+            tex = CoreImage(io.BytesIO(data), ext='jpg').texture
+        except Exception:
+            return
+        self.show_frame(True)
+        self.frame.texture = tex
+
+    def show_frame(self, on):
+        self.frame.height = Window.height * 0.40 if on else 0
+        self.code.size_hint_y = 0.25 if on else 0.55
+        if not on:
+            self.frame.texture = None
+
+    def no_runner(self):
+        self.append("The PyOut runner is not running, so this script cannot run here.\n"
+                    "Open Termux, start it with:  pyout   then come back and press Run again.\n")
+        try:
+            from jnius import autoclass
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            it = act.getPackageManager().getLaunchIntentForPackage('com.termux')
+            if it is not None:
+                act.startActivity(it)
+        except Exception:
+            pass
 
     def show_app(self, ua):
         """what App().run() does here: build the user's app and put it on screen"""
