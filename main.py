@@ -8,11 +8,13 @@ import ast
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import threading
 import time
 import traceback
+import types
 import urllib.request
 
 import kivy.base
@@ -25,6 +27,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
@@ -34,6 +37,7 @@ SAMPLES = {'Hello (text)': '# Edit me, then press Run.\nprint("Hello from Python
 SAMPLES['GPS (plyer)'] = "from kivy.lang import Builder\nfrom plyer import gps\nfrom kivy.app import App\nfrom kivy.properties import StringProperty\nfrom kivy.clock import mainthread\n\nkv = '''\nBoxLayout:\n    orientation: 'vertical'\n    Label:\n        text: app.gps_location\n    Label:\n        text: app.gps_status\n    BoxLayout:\n        size_hint_y: None\n        height: '48dp'\n        padding: '4dp'\n        ToggleButton:\n            text: 'Start' if self.state == 'normal' else 'Stop'\n            on_state:\n                app.start(1000, 0) if self.state == 'down' else app.stop()\n'''\n\n\nclass GpsTest(App):\n    gps_location = StringProperty()\n    gps_status = StringProperty('Press Start to get GPS location updates')\n\n    def build(self):\n        try:\n            gps.configure(on_location=self.on_location, on_status=self.on_status)\n        except NotImplementedError:\n            self.gps_status = 'GPS is not available here'\n        return Builder.load_string(kv)\n\n    def start(self, minTime, minDistance):\n        gps.start(minTime, minDistance)\n\n    def stop(self):\n        gps.stop()\n\n    @mainthread\n    def on_location(self, **kwargs):\n        self.gps_location = '\\n'.join('{}={}'.format(k, v) for k, v in kwargs.items())\n\n    @mainthread\n    def on_status(self, stype, status):\n        self.gps_status = 'type={}\\n{}'.format(stype, status)\n\n\nGpsTest().run()\n"
 
 BG = (0.11, 0.12, 0.16, 1)
+EXAMPLES_ENTRY = 'Kivy examples...'
 
 RUNNER = 'http://127.0.0.1:8765'            # the PyOut runner in Termux
 LITE_MODS = {'kivy', 'plyer', 'jnius', 'android'}
@@ -153,7 +157,7 @@ class LiteApp(App):
             pass
         self.ui = BoxLayout(orientation='vertical', padding=6, spacing=6)
         bar = BoxLayout(size_hint=(1, None), height=sp(48), spacing=6)
-        self.menu = Spinner(text='Samples', values=list(SAMPLES), font_size=sp(15), size_hint=(0.34, 1))
+        self.menu = Spinner(text='Samples', values=list(SAMPLES) + [EXAMPLES_ENTRY], font_size=sp(15), size_hint=(0.34, 1))
         self.menu.bind(text=self.pick)
         run = Button(text='Run', font_size=sp(18), background_color=(0.2, 0.7, 0.3, 1), size_hint=(0.22, 1))
         clear = Button(text='Clear', font_size=sp(15), size_hint=(0.2, 1))
@@ -236,9 +240,117 @@ class LiteApp(App):
         self.out.text = s
 
     def pick(self, spinner, name):
+        if name == EXAMPLES_ENTRY:
+            Clock.schedule_once(lambda dt: setattr(self.menu, 'text', 'Samples'), 0)
+            self.show_examples()
+            return
         if name in SAMPLES:
+            self.example_path = None
             self.code.text = SAMPLES[name]
             self.set_out('')
+
+    # ---- Kivy examples (0.8): the official examples ride inside the app and run from their own folder
+    example_path = None
+    ex_saved = None
+
+    def kivy_examples_root(self):
+        """the build unpacks the official examples into a 'kivy_examples' folder next to main.py"""
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kivy_examples')
+        return d if os.path.isdir(d) else ''
+
+    def kivy_example_list(self):
+        root = self.kivy_examples_root()
+        cats = {}
+        if not root:
+            return cats
+        for dp, dn, fn in os.walk(root):
+            dn[:] = sorted(d for d in dn if not d.startswith(('__', '.')))
+            rel = os.path.relpath(dp, root).replace(os.sep, '/')
+            parts = [] if rel == '.' else rel.split('/')
+            if len(parts) > 4 or (parts and parts[0] in ('android', 'kinect')):
+                continue
+            for f in sorted(fn):
+                if not f.endswith('.py') or f.startswith('__') or f in ('setup.py', 'conftest.py'):
+                    continue
+                if f == 'main.py' and len(parts) >= 2:
+                    cat, label = parts[0], '/'.join(parts[1:])
+                elif len(parts) == 1:
+                    cat, label = parts[0], f
+                else:
+                    continue
+                cats.setdefault(cat, []).append((label, os.path.join(dp, f)))
+        return cats
+
+    def show_examples(self, *_):
+        cats = self.kivy_example_list()
+        box = BoxLayout(orientation='vertical', spacing=6, padding=6)
+        sv = ScrollView()
+        inner = BoxLayout(orientation='vertical', size_hint_y=None, spacing=4)
+        inner.bind(minimum_height=inner.setter('height'))
+        sv.add_widget(inner)
+        box.add_widget(sv)
+        close = Button(text='Close', size_hint=(1, None), height=sp(46))
+        box.add_widget(close)
+        pop = Popup(title='Kivy examples', content=box, size_hint=(0.94, 0.9))
+        close.bind(on_release=lambda *_: pop.dismiss())
+
+        def fill(items):
+            inner.clear_widgets()
+            for text, fn in items:
+                b = Button(text=text, size_hint_y=None, height=sp(46), font_size=sp(15))
+                b.bind(on_release=lambda _b, f=fn: f())
+                inner.add_widget(b)
+
+        def show_cats():
+            if not cats:
+                fill([('The examples are not inside this build.', lambda: None)])
+                return
+            fill([('%s  (%d)' % (c, len(cats[c])), (lambda c=c: show_items(c))) for c in sorted(cats)])
+
+        def show_items(c):
+            fill([('< all categories', show_cats)] +
+                 [(lab, (lambda p=p: self.open_example(p, pop))) for lab, p in cats[c]])
+
+        show_cats()
+        pop.open()
+
+    def open_example(self, path, pop):
+        try:
+            with open(path, encoding='utf-8', errors='replace') as fh:
+                text = fh.read()
+        except Exception:
+            self.append(traceback.format_exc())
+            return
+        pop.dismiss()
+        self.example_path = path
+        self.code.text = text
+        self.set_out('[Kivy example opened. Press Run. It runs from its own folder, so its .kv files and pictures are found.]\n')
+
+    def enter_example(self):
+        """run the code as if it sat in the example's folder (cwd, imports, kv lookup)"""
+        p = self.example_path
+        if not p:
+            return None
+        folder = os.path.dirname(p)
+        self.ex_saved = (os.getcwd(), list(sys.path), sys.modules.get('__main__'))
+        mod = types.ModuleType('__main__')
+        mod.__file__ = p
+        os.chdir(folder)
+        sys.path.insert(0, folder)
+        sys.modules['__main__'] = mod
+        return mod.__dict__
+
+    def leave_example(self):
+        s, self.ex_saved = self.ex_saved, None
+        if not s:
+            return
+        try:
+            os.chdir(s[0])
+        except Exception:
+            pass
+        sys.path[:] = s[1]
+        if s[2] is not None:
+            sys.modules['__main__'] = s[2]
 
     # ---- running code
     def manual_run(self, *_):
@@ -291,7 +403,7 @@ class LiteApp(App):
             pass
 
     # ---- camera (0.7): Android must allow the camera BEFORE a Kivy Camera widget starts
-    CAMERA_RE = re.compile(r'kivy\.uix\.camera|\bCamera\s*\(|plyer.*camera', re.I)
+    CAMERA_RE = re.compile(r'kivy\.uix\.camera|\bCamera\s*[(:]|plyer.*camera', re.I)
 
     def camera_allowed(self):
         try:
@@ -316,7 +428,7 @@ class LiteApp(App):
     def run_code(self, *_):
         self.set_out('')
         self.show_frame(False)
-        if where_to_run(self.code.text) == 'termux':
+        if not self.example_path and where_to_run(self.code.text) == 'termux':
             self.run_remote(self.code.text)
             return
         if self.CAMERA_RE.search(self.code.text) and not self.camera_allowed():
@@ -329,15 +441,17 @@ class LiteApp(App):
         real_run, real_touch = App.run, kivy.base.runTouchApp
         App.run = lambda ua: self.show_app(ua)
         kivy.base.runTouchApp = lambda widget=None, *a, **k: self.show_root(widget)
-        env = {'__name__': '__main__'}
+        env = self.enter_example() or {'__name__': '__main__'}
         try:
-            exec(compile(self.code.text, '<pyout-lite>', 'exec'), env)
+            exec(compile(self.code.text, self.example_path or '<pyout-lite>', 'exec'), env)
         except SystemExit:
             pass
         except Exception:
             self.append(traceback.format_exc())
         finally:
             App.run, kivy.base.runTouchApp = real_run, real_touch
+        if getattr(self, 'shown', None) is None:
+            self.leave_example()                  # no Kivy screen came up: undo the example folder now
         if self.from_pyout and getattr(self, 'shown', None) is None:
             Clock.schedule_once(lambda dt: self.finish(), 0.3)      # no Kivy screen: done, go back
 
@@ -505,6 +619,7 @@ class LiteApp(App):
             if w is not None and w in Window.children:
                 Window.remove_widget(w)
         self.shown = None
+        self.leave_example()
         Window.clearcolor = BG
         if self.ui not in Window.children:
             Window.add_widget(self.ui)

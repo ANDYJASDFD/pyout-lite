@@ -23,6 +23,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install buildozer "cython==3.0.10" virtualenv
+      - name: Put the official Kivy examples inside the app
+        run: |
+          pip download "Kivy-examples==2.3.0" --no-deps -d kx
+          python -c "import glob,zipfile;zipfile.ZipFile(glob.glob('kx/*.whl')[0]).extractall('kx/u')"
+          mkdir -p kivy_examples
+          cp -r kx/u/Kivy_examples-2.3.0.data/data/share/kivy-examples/. kivy_examples/
+          rm -rf kx
+          echo "Kivy examples files:" && find kivy_examples -type f | wc -l
       - name: Cache Buildozer downloads
         uses: actions/cache@v4
         with:

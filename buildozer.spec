@@ -3,9 +3,9 @@ title = PyOut Lite
 package.name = pyoutlite
 package.domain = com.andy
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas
-version = 0.7
-requirements = python3,kivy==2.3.0,plyer,pyjnius,android
+source.include_exts = py,png,jpg,kv,atlas,wav,txt,svg,zip,obj,mpg,json,glsl,gif,ogg,mp3,ttf,rst,md,csv
+version = 0.8
+requirements = python3,kivy==2.3.0,plyer,pyjnius,android,pygments
 orientation = portrait
 fullscreen = 0
 android.archs = arm64-v8a
