@@ -290,12 +290,41 @@ class LiteApp(App):
         except Exception:
             pass
 
+    # ---- camera (0.7): Android must allow the camera BEFORE a Kivy Camera widget starts
+    CAMERA_RE = re.compile(r'kivy\.uix\.camera|\bCamera\s*\(|plyer.*camera', re.I)
+
+    def camera_allowed(self):
+        try:
+            from android.permissions import Permission, check_permission
+            return bool(check_permission(Permission.CAMERA))
+        except Exception:
+            return True                    # not Android (or no permission module): just go on
+
+    def ask_camera_then(self, go):
+        try:
+            from android.permissions import Permission, request_permissions
+
+            def done(perms, grants):       # called from another thread -> hop to the Kivy thread
+                ok = bool(grants) and all(grants)
+                Clock.schedule_once(lambda dt: go() if ok else self.append(
+                    '[Camera not allowed. Press Run again and tap Allow, or turn the camera on for PyOut Lite in Android Settings > Apps.]\n'), 0)
+            self.append('[This program uses the camera. Tap Allow, and it starts right after.]\n')
+            request_permissions([Permission.CAMERA], done)
+        except Exception:
+            go()
+
     def run_code(self, *_):
         self.set_out('')
         self.show_frame(False)
         if where_to_run(self.code.text) == 'termux':
             self.run_remote(self.code.text)
             return
+        if self.CAMERA_RE.search(self.code.text) and not self.camera_allowed():
+            self.ask_camera_then(self.run_now)
+            return
+        self.run_now()
+
+    def run_now(self):
         self.ask_permissions(self.code.text)
         real_run, real_touch = App.run, kivy.base.runTouchApp
         App.run = lambda ua: self.show_app(ua)
