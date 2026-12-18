@@ -31,6 +31,7 @@ jobs:
           cp -r kx/u/Kivy_examples-2.3.0.data/data/share/kivy-examples/. kivy_examples/
           rm -rf kx
           echo "Kivy examples files:" && find kivy_examples -type f | wc -l
+          test "$(find kivy_examples -name '*.py' | wc -l)" -gt 50 || { echo "Kivy examples are missing"; exit 1; }
       - name: Cache Buildozer downloads
         uses: actions/cache@v4
         with:
@@ -38,6 +39,7 @@ jobs:
             ~/.buildozer
             .buildozer
           key: buildozer-${{ hashFiles('buildozer.spec') }}
+          restore-keys: buildozer-
       - name: Use the fixed debug signing key (so updates install over the old app)
         run: |
           mkdir -p ~/.android
@@ -71,3 +73,4 @@ jobs:
         with:
           name: pyout-lite-apk
           path: bin/*.apk
+          if-no-files-found: error

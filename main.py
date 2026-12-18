@@ -1,7 +1,8 @@
-# PyOut Lite v0.6: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.9: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
+# New in 0.9: Samples opens EVERY official Kivy example (search box + categories), plus the PyOut samples.
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
 import ast
@@ -157,8 +158,8 @@ class LiteApp(App):
             pass
         self.ui = BoxLayout(orientation='vertical', padding=6, spacing=6)
         bar = BoxLayout(size_hint=(1, None), height=sp(48), spacing=6)
-        self.menu = Spinner(text='Samples', values=list(SAMPLES) + [EXAMPLES_ENTRY], font_size=sp(15), size_hint=(0.34, 1))
-        self.menu.bind(text=self.pick)
+        self.menu = Button(text='Samples', font_size=sp(15), size_hint=(0.34, 1))
+        self.menu.bind(on_release=self.show_examples)
         run = Button(text='Run', font_size=sp(18), background_color=(0.2, 0.7, 0.3, 1), size_hint=(0.22, 1))
         clear = Button(text='Clear', font_size=sp(15), size_hint=(0.2, 1))
         frompy = Button(text='From PyOut', font_size=sp(13), background_color=(0.25, 0.45, 0.9, 1), size_hint=(0.24, 1))
@@ -259,31 +260,48 @@ class LiteApp(App):
         return d if os.path.isdir(d) else ''
 
     def kivy_example_list(self):
+        """EVERY official Kivy example -> {category: [(label, path), ...]}.
+        A folder that has a main.py is ONE example (its other .py files are helpers it imports);
+        any other folder lists each of its .py files."""
         root = self.kivy_examples_root()
         cats = {}
         if not root:
             return cats
+        skip = ('setup.py', 'conftest.py')
         for dp, dn, fn in os.walk(root):
             dn[:] = sorted(d for d in dn if not d.startswith(('__', '.')))
             rel = os.path.relpath(dp, root).replace(os.sep, '/')
             parts = [] if rel == '.' else rel.split('/')
-            if len(parts) > 4 or (parts and parts[0] in ('android', 'kinect')):
+            pys = sorted(f for f in fn if f.endswith('.py') and f not in skip and not f.startswith('__'))
+            if not pys:
                 continue
-            for f in sorted(fn):
-                if not f.endswith('.py') or f.startswith('__') or f in ('setup.py', 'conftest.py'):
-                    continue
-                if f == 'main.py' and len(parts) >= 2:
-                    cat, label = parts[0], '/'.join(parts[1:])
-                elif len(parts) == 1:
-                    cat, label = parts[0], f
-                else:
-                    continue
-                cats.setdefault(cat, []).append((label, os.path.join(dp, f)))
+            cat = parts[0] if parts else 'misc'
+            if 'main.py' in pys and parts:
+                label = '/'.join(parts[1:]) or parts[0]
+                cats.setdefault(cat, []).append((label, os.path.join(dp, 'main.py')))
+                dn[:] = []                  # its subfolders are this example's own data / modules
+            else:
+                for f in pys:
+                    cats.setdefault(cat, []).append(('/'.join(parts[1:] + [f]), os.path.join(dp, f)))
+        for c in cats:
+            cats[c].sort(key=lambda t: t[0].lower())
         return cats
 
+    def open_sample(self, name, pop):
+        """one of PyOut's own small samples (SAMPLES)"""
+        pop.dismiss()
+        self.example_path = None
+        self.code.text = SAMPLES[name]
+        self.set_out('')
+
     def show_examples(self, *_):
+        """Samples: the PyOut samples + every official Kivy example, with a search box"""
         cats = self.kivy_example_list()
+        total = sum(len(v) for v in cats.values())
         box = BoxLayout(orientation='vertical', spacing=6, padding=6)
+        find = TextInput(multiline=False, hint_text='search %d Kivy examples...' % total, font_size=sp(15),
+                         size_hint=(1, None), height=sp(46), write_tab=False)
+        box.add_widget(find)
         sv = ScrollView()
         inner = BoxLayout(orientation='vertical', size_hint_y=None, spacing=4)
         inner.bind(minimum_height=inner.setter('height'))
@@ -291,26 +309,50 @@ class LiteApp(App):
         box.add_widget(sv)
         close = Button(text='Close', size_hint=(1, None), height=sp(46))
         box.add_widget(close)
-        pop = Popup(title='Kivy examples', content=box, size_hint=(0.94, 0.9))
+        pop = Popup(title='Samples  (%d Kivy examples)' % total, content=box, size_hint=(0.94, 0.9))
         close.bind(on_release=lambda *_: pop.dismiss())
 
         def fill(items):
             inner.clear_widgets()
             for text, fn in items:
-                b = Button(text=text, size_hint_y=None, height=sp(46), font_size=sp(15))
+                b = Button(text=text, size_hint_y=None, height=sp(46), font_size=sp(15), halign='left',
+                           shorten=True, shorten_from='left')
+                b.bind(size=lambda w, v: setattr(w, 'text_size', (v[0] - sp(16), None)))
                 b.bind(on_release=lambda _b, f=fn: f())
                 inner.add_widget(b)
+            sv.scroll_y = 1
 
         def show_cats():
+            rows = [('PyOut samples  (%d)' % len(SAMPLES), show_own)]
+            rows += [('%s  (%d)' % (c, len(cats[c])), (lambda c=c: show_items(c))) for c in sorted(cats)]
             if not cats:
-                fill([('The examples are not inside this build.', lambda: None)])
-                return
-            fill([('%s  (%d)' % (c, len(cats[c])), (lambda c=c: show_items(c))) for c in sorted(cats)])
+                rows.append(('The Kivy examples are not inside this build.', lambda: None))
+            fill(rows)
+
+        def show_own():
+            fill([('< all categories', show_cats)] +
+                 [(n, (lambda n=n: self.open_sample(n, pop))) for n in SAMPLES])
 
         def show_items(c):
             fill([('< all categories', show_cats)] +
                  [(lab, (lambda p=p: self.open_example(p, pop))) for lab, p in cats[c]])
 
+        def on_find(inst, text):
+            q = text.strip().lower()
+            if not q:
+                show_cats()
+                return
+            hits = [(n, (lambda n=n: self.open_sample(n, pop))) for n in SAMPLES if q in n.lower()]
+            hits += [('%s / %s' % (c, lab), (lambda p=p: self.open_example(p, pop)))
+                     for c in sorted(cats) for lab, p in cats[c] if q in ('%s %s' % (c, lab)).lower()]
+            if not hits:
+                fill([('No example matches "%s"' % text.strip(), lambda: None)])
+            elif len(hits) > 100:
+                fill(hits[:100] + [('... %d more, type more letters' % (len(hits) - 100), lambda: None)])
+            else:
+                fill(hits)
+
+        find.bind(text=on_find)
         show_cats()
         pop.open()
 
