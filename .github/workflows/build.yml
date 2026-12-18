@@ -27,11 +27,10 @@ jobs:
         run: |
           pip download "Kivy-examples==2.3.0" --no-deps -d kx
           python -c "import glob,zipfile;zipfile.ZipFile(glob.glob('kx/*.whl')[0]).extractall('kx/u')"
-          mkdir -p kivy_examples
-          cp -r kx/u/Kivy_examples-2.3.0.data/data/share/kivy-examples/. kivy_examples/
+          (cd kx/u/Kivy_examples-2.3.0.data/data/share/kivy-examples && zip -qr "$GITHUB_WORKSPACE/kivy_examples.zip" .)
           rm -rf kx
-          echo "Kivy examples files:" && find kivy_examples -type f | wc -l
-          test "$(find kivy_examples -name '*.py' | wc -l)" -gt 50 || { echo "Kivy examples are missing"; exit 1; }
+          echo "py files inside kivy_examples.zip:" && unzip -l kivy_examples.zip | grep -c '\.py$'
+          test "$(unzip -l kivy_examples.zip | grep -c '\.py$')" -gt 50 || { echo "Kivy examples are missing"; exit 1; }
       - name: Cache Buildozer downloads
         uses: actions/cache@v4
         with:
@@ -57,6 +56,11 @@ jobs:
         run: |
           set -o pipefail
           buildozer -v android debug 2>&1 | tee build.log
+      - name: Look inside the APK (info only)
+        continue-on-error: true
+        run: |
+          unzip -l bin/*.apk | grep -i "private" | head -3
+          unzip -p bin/*.apk assets/private.tar | tar tf - | grep -i "kivy_examples" | head -3
       - name: Show only the errors
         if: failure()
         run: |

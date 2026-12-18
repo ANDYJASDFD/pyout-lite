@@ -2,7 +2,8 @@
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
-# New in 0.9: Samples opens EVERY official Kivy example (search box + categories), plus the PyOut samples.
+# New in 0.9: Samples lists EVERY official Kivy example (categories + one ALL list), plus the PyOut samples.
+# The examples ride inside the app as kivy_examples.zip and are unpacked on first start (Android's build turns .py into .pyc).
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
 import ast
@@ -11,12 +12,14 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
 import traceback
 import types
 import urllib.request
+import zipfile
 
 import kivy.base
 from kivy.app import App
@@ -225,6 +228,7 @@ class LiteApp(App):
 
     def on_start(self):
         self.pull()
+        threading.Thread(target=self.unpack_examples, daemon=True).start()
 
     def on_pause(self):
         return True
@@ -254,10 +258,56 @@ class LiteApp(App):
     example_path = None
     ex_saved = None
 
+    unpacking = False
+
     def kivy_examples_root(self):
-        """the build unpacks the official examples into a 'kivy_examples' folder next to main.py"""
-        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kivy_examples')
-        return d if os.path.isdir(d) else ''
+        """the unpacked official examples (or a plain kivy_examples folder next to main.py when run on a computer)"""
+        here = os.path.dirname(os.path.abspath(__file__))
+        for d in (os.path.join(self.user_data_dir, 'kivy_examples'), os.path.join(here, 'kivy_examples')):
+            if os.path.isdir(d):
+                for _dp, _dn, fn in os.walk(d):
+                    if any(f.endswith('.py') for f in fn):
+                        return d
+        return ''
+
+    def unpack_examples(self):
+        """kivy_examples.zip (made by the build) -> the app's own folder, once. A zip is not touched by Android's .pyc step."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        zp = os.path.join(here, 'kivy_examples.zip')
+        dest = os.path.join(self.user_data_dir, 'kivy_examples')
+        try:
+            if not os.path.isfile(zp):
+                return
+            want = str(os.path.getsize(zp))
+            try:
+                if open(os.path.join(dest, '.unpacked')).read() == want:
+                    return
+            except Exception:
+                pass
+            self.unpacking = True
+            tmp = dest + '.tmp'
+            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(dest, ignore_errors=True)
+            with zipfile.ZipFile(zp) as z:
+                z.extractall(tmp)
+            with open(os.path.join(tmp, '.unpacked'), 'w') as f:
+                f.write(want)
+            os.rename(tmp, dest)
+        except Exception:
+            err = traceback.format_exc()
+            Clock.schedule_once(lambda dt: self.append('[could not unpack the Kivy examples]\n' + err), 0)
+        finally:
+            self.unpacking = False
+
+    def examples_debug(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        try:
+            ls = sorted(os.listdir(here))[:30]
+        except Exception:
+            ls = []
+        return '[kivy examples] zip in app: %s | unpacked: %s | folder %s: %s\n' % (
+            os.path.isfile(os.path.join(here, 'kivy_examples.zip')),
+            os.path.isdir(os.path.join(self.user_data_dir, 'kivy_examples')), here, ls)
 
     def kivy_example_list(self):
         """EVERY official Kivy example -> {category: [(label, path), ...]}.
@@ -295,13 +345,10 @@ class LiteApp(App):
         self.set_out('')
 
     def show_examples(self, *_):
-        """Samples: the PyOut samples + every official Kivy example, with a search box"""
+        """Samples: the PyOut samples, then every official Kivy example (by category, or ALL in one list)"""
         cats = self.kivy_example_list()
         total = sum(len(v) for v in cats.values())
         box = BoxLayout(orientation='vertical', spacing=6, padding=6)
-        find = TextInput(multiline=False, hint_text='search %d Kivy examples...' % total, font_size=sp(15),
-                         size_hint=(1, None), height=sp(46), write_tab=False)
-        box.add_widget(find)
         sv = ScrollView()
         inner = BoxLayout(orientation='vertical', size_hint_y=None, spacing=4)
         inner.bind(minimum_height=inner.setter('height'))
@@ -324,35 +371,25 @@ class LiteApp(App):
 
         def show_cats():
             rows = [('PyOut samples  (%d)' % len(SAMPLES), show_own)]
-            rows += [('%s  (%d)' % (c, len(cats[c])), (lambda c=c: show_items(c))) for c in sorted(cats)]
-            if not cats:
-                rows.append(('The Kivy examples are not inside this build.', lambda: None))
+            if cats:
+                rows.append(('ALL Kivy examples  (%d)' % total, show_all))
+                rows += [('%s  (%d)' % (c, len(cats[c])), (lambda c=c: show_items(c))) for c in sorted(cats)]
+            else:
+                rows.append(('Unpacking the examples... close this and open Samples again in a moment' if self.unpacking
+                             else 'The Kivy examples are not inside this build.', lambda: None))
+                self.append(self.examples_debug())
             fill(rows)
 
         def show_own():
-            fill([('< all categories', show_cats)] +
-                 [(n, (lambda n=n: self.open_sample(n, pop))) for n in SAMPLES])
+            fill([('< back', show_cats)] + [(n, (lambda n=n: self.open_sample(n, pop))) for n in SAMPLES])
 
         def show_items(c):
-            fill([('< all categories', show_cats)] +
-                 [(lab, (lambda p=p: self.open_example(p, pop))) for lab, p in cats[c]])
+            fill([('< back', show_cats)] + [(lab, (lambda p=p: self.open_example(p, pop))) for lab, p in cats[c]])
 
-        def on_find(inst, text):
-            q = text.strip().lower()
-            if not q:
-                show_cats()
-                return
-            hits = [(n, (lambda n=n: self.open_sample(n, pop))) for n in SAMPLES if q in n.lower()]
-            hits += [('%s / %s' % (c, lab), (lambda p=p: self.open_example(p, pop)))
-                     for c in sorted(cats) for lab, p in cats[c] if q in ('%s %s' % (c, lab)).lower()]
-            if not hits:
-                fill([('No example matches "%s"' % text.strip(), lambda: None)])
-            elif len(hits) > 100:
-                fill(hits[:100] + [('... %d more, type more letters' % (len(hits) - 100), lambda: None)])
-            else:
-                fill(hits)
+        def show_all():
+            allx = sorted((('%s / %s' % (c, lab), p) for c in cats for lab, p in cats[c]), key=lambda t: t[0].lower())
+            fill([('< back', show_cats)] + [(lab, (lambda p=p: self.open_example(p, pop))) for lab, p in allx])
 
-        find.bind(text=on_find)
         show_cats()
         pop.open()
 
