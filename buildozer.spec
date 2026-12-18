@@ -5,8 +5,8 @@ package.domain = com.andy
 source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,wav,txt,svg,zip,obj,mtl,mpg,mp4,avi,json,glsl,gif,ogg,mp3,ttf,otf,ttc,rst,md,csv,ini,yaml,yml,xml,html,css,tmpl,ico,bmp,tga,dds,pkm,sql,db,frag,vert,fnt,pyx,pxd
 source.exclude_dirs = bin,.buildozer,.github,kx
-version = 0.9.1
-requirements = python3,kivy==2.3.0,plyer,pyjnius,android,pygments
+version = 0.9.2
+requirements = python3,kivy==2.3.0,plyer,pyjnius,android,pygments,ffpyplayer
 orientation = portrait
 fullscreen = 0
 android.archs = arm64-v8a
