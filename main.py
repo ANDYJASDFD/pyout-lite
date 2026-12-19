@@ -1,9 +1,10 @@
-# PyOut Lite v0.9: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.9.3: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
 # New in 0.9: Samples lists EVERY official Kivy example (categories + one ALL list), plus the PyOut samples.
 # The examples ride inside the app as kivy_examples.zip and are unpacked on first start (Android's build turns .py into .pyc).
+# New in 0.9.3: a program that needs a module Lite does not carry gets a short plain message, not a traceback.
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
 import ast
@@ -515,6 +516,35 @@ class LiteApp(App):
             return
         self.run_now()
 
+    MODULE_HINTS = {
+        'freenect': 'It reads a Kinect sensor over USB, which a phone cannot do.',
+        'twisted': 'It is a network server library that Lite does not include.',
+        'zope': 'It is part of the Twisted network library, which Lite does not include.',
+        'cv2': 'OpenCV is not in Lite.',
+        'numpy': 'NumPy is not in Lite.',
+        'scipy': 'SciPy is not in Lite.',
+        'pandas': 'pandas is not in Lite.',
+        'matplotlib': 'matplotlib is not in Lite.',
+        'PIL': 'Pillow is not in Lite.',
+        'torch': 'PyTorch is not in Lite.',
+        'tensorflow': 'TensorFlow is not in Lite.',
+        'open3d': 'Open3D is not in Lite.',
+        'ffpyplayer': 'This build has no video decoder.',
+    }
+
+    def missing_module_message(self, e):
+        """a short plain message instead of a traceback when a program needs a module Lite does not carry"""
+        name = (getattr(e, 'name', None) or '').split('.')[0]
+        if not name:
+            return ''
+        hint = self.MODULE_HINTS.get(name, 'PyOut Lite does not carry it.')
+        if self.example_path:
+            more = 'This example can only run inside Lite, so it cannot run here.'
+        else:
+            more = ('If PyOut (Termux) has it, put  # pyout: desktop  on the first line and press Run '
+                    'to run this program there.')
+        return '[This program needs the module "%s". %s %s]\n(details: %s)\n' % (name, hint, more, e)
+
     def run_now(self):
         self.ask_permissions(self.code.text)
         real_run, real_touch = App.run, kivy.base.runTouchApp
@@ -525,6 +555,8 @@ class LiteApp(App):
             exec(compile(self.code.text, self.example_path or '<pyout-lite>', 'exec'), env)
         except SystemExit:
             pass
+        except ModuleNotFoundError as e:
+            self.append(self.missing_module_message(e) or traceback.format_exc())
         except Exception:
             self.append(traceback.format_exc())
         finally:
