@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -78,3 +80,11 @@ jobs:
           name: pyout-lite-apk
           path: bin/*.apk
           if-no-files-found: error
+          compression-level: 0
+      - name: Publish the APK as a direct download (no zip)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: lite-latest
+          name: PyOut Lite (latest build)
+          prerelease: true
+          files: bin/*.apk
