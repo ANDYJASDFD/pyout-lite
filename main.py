@@ -1,4 +1,4 @@
-# PyOut Lite v0.9.3: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.9.4: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
