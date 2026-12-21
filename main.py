@@ -1,9 +1,10 @@
-# PyOut Lite v0.9.4: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.9.5: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
 # New in 0.9: Samples lists EVERY official Kivy example (categories + one ALL list), plus the PyOut samples.
 # The examples ride inside the app as kivy_examples.zip and are unpacked on first start (Android's build turns .py into .pyc).
+# New in 0.9.5: a script that reads /sdcard or /storage files makes Android ask for storage access first; Samples has a Bad Apple video player.
 # New in 0.9.3: a program that needs a module Lite does not carry gets a short plain message, not a traceback.
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
 # screen on the phone's real graphics chip, with a Back button to return to this editor.
@@ -40,6 +41,78 @@ from kivy.uix.textinput import TextInput
 SAMPLES = {'Hello (text)': '# Edit me, then press Run.\nprint("Hello from Python inside the app!")\nimport sys, math\nprint("python", sys.version.split()[0])\nprint("sqrt(2) =", round(math.sqrt(2), 4))\nfor i in range(1, 4):\n    print("count", i)\n', 'Kivy counter': "# Kivy in PyOut: a counter. Open the Desktop tab to touch it.\n# Install once:  pip install kivy   and   apt install -y libmtdev1t64\nfrom kivy.app import App\nfrom kivy.uix.boxlayout import BoxLayout\nfrom kivy.uix.button import Button\nfrom kivy.uix.label import Label\n\n\nclass CounterApp(App):\n    def build(self):\n        self.n = 0\n        root = BoxLayout(orientation='vertical', padding=24, spacing=18)\n        self.label = Label(text='0', font_size=140)\n        add = Button(text='+1', font_size=56, size_hint=(1, 0.25))\n        reset = Button(text='Reset', font_size=36, size_hint=(1, 0.15))\n        add.bind(on_release=self.add)\n        reset.bind(on_release=self.reset)\n        for w in (self.label, add, reset):\n            root.add_widget(w)\n        return root\n\n    def add(self, *_):\n        self.n += 1\n        self.label.text = str(self.n)\n\n    def reset(self, *_):\n        self.n = 0\n        self.label.text = '0'\n\n\nCounterApp().run()\n", 'Kivy paint': "# Kivy in PyOut: finger painting. Draw with your finger, pick a color, clear.\nfrom kivy.app import App\nfrom kivy.graphics import Color, Line\nfrom kivy.uix.boxlayout import BoxLayout\nfrom kivy.uix.button import Button\nfrom kivy.uix.widget import Widget\n\n\nclass Board(Widget):\n    color = (1, 0.6, 0.1)\n\n    def on_touch_down(self, touch):\n        if not self.collide_point(*touch.pos):\n            return False\n        with self.canvas:\n            Color(*self.color)\n            touch.ud['line'] = Line(points=[touch.x, touch.y], width=4)\n        return True\n\n    def on_touch_move(self, touch):\n        if 'line' in touch.ud:\n            touch.ud['line'].points += [touch.x, touch.y]\n            return True\n        return False\n\n\nclass PaintApp(App):\n    def build(self):\n        root = BoxLayout(orientation='vertical')\n        self.board = Board()\n        bar = BoxLayout(size_hint=(1, 0.12))\n        for name, col in (('Orange', (1, .6, .1)), ('Blue', (.2, .6, 1)), ('Green', (.3, .9, .4)), ('White', (1, 1, 1))):\n            b = Button(text=name)\n            b.bind(on_release=lambda _b, c=col: setattr(self.board, 'color', c))\n            bar.add_widget(b)\n        clear = Button(text='Clear')\n        clear.bind(on_release=lambda _b: self.board.canvas.clear())\n        bar.add_widget(clear)\n        root.add_widget(self.board)\n        root.add_widget(bar)\n        return root\n\n\nPaintApp().run()\n", 'Kivy pictures': '# Kivy in PyOut: picture viewer (like Kivy\'s "pictures" example, no extra files needed).\n# Drag a photo with your finger. The buttons rotate or resize the photo you touched last.\n# Real photos: put .jpg/.png files in an "images" folder next to this script, or it uses your\n# newest camera photos from /sdcard/DCIM/Camera. If there are none, it draws colored samples.\nimport glob\nimport os\nimport random\nfrom kivy.app import App\nfrom kivy.core.window import Window\nfrom kivy.graphics import Color, Ellipse, Rectangle\nfrom kivy.uix.boxlayout import BoxLayout\nfrom kivy.uix.button import Button\nfrom kivy.uix.floatlayout import FloatLayout\nfrom kivy.uix.image import Image\nfrom kivy.uix.label import Label\nfrom kivy.uix.scatter import Scatter\n\nW, H = 300, 230\n\n\nclass Photo(Scatter):\n    def __init__(self, source=None, tint=(0.3, 0.6, 1.0), caption=\'\', **kw):\n        super().__init__(size=(W, H), size_hint=(None, None), do_scale=True, do_rotation=True, **kw)\n        with self.canvas.before:\n            Color(0, 0, 0, 0.35)\n            Rectangle(pos=(-5, -9), size=(W + 10, H + 10))      # shadow\n            Color(1, 1, 1, 1)\n            Rectangle(pos=(0, 0), size=(W, H))                  # white frame\n        if source:\n            self.add_widget(Image(source=source, pos=(10, 10), size=(W - 20, H - 20),\n                                  size_hint=(None, None), fit_mode=\'cover\'))\n        else:\n            with self.canvas:\n                Color(*tint)\n                Rectangle(pos=(10, 10), size=(W - 20, H - 20))\n                Color(1, 1, 1, 0.85)\n                Ellipse(pos=(W * 0.55, H * 0.5), size=(70, 70))\n                Color(0, 0, 0, 0.25)\n                Ellipse(pos=(25, 20), size=(150, 90))\n            self.add_widget(Label(text=caption, pos=(10, 10), size=(W - 20, 40), size_hint=(None, None)))\n\n    def on_touch_down(self, touch):\n        if self.collide_point(*touch.pos):\n            App.get_running_app().selected = self\n            parent = self.parent\n            if parent is not None and parent.children and parent.children[0] is not self:\n                parent.remove_widget(self)                      # bring this photo to the front\n                parent.add_widget(self)\n        return super().on_touch_down(touch)\n\n\nclass PicturesApp(App):\n    selected = None\n\n    def build(self):\n        Window.clearcolor = (0.10, 0.12, 0.18, 1)\n        self.field = FloatLayout()\n        self.n = 0\n        files = sorted(glob.glob(os.path.join(os.getcwd(), \'images\', \'*.jp*g\')) + glob.glob(os.path.join(os.getcwd(), \'images\', \'*.png\')))\n        if not files:\n            cam = glob.glob(\'/sdcard/DCIM/Camera/*.jp*g\')\n            files = sorted(cam, key=os.path.getmtime, reverse=True)[:4]\n        for f in files[:5]:\n            self.add_photo(source=f)\n        if not files:\n            for name, col in ((\'Sunrise\', (1, .55, .2)), (\'Ocean\', (.2, .55, 1)), (\'Forest\', (.25, .75, .4))):\n                self.add_photo(tint=col, caption=name)\n        bar = BoxLayout(size_hint=(1, None), height=90)\n        for text, fn in ((\'Rotate\', lambda: self.change(rotation=15)), (\'Bigger\', lambda: self.change(scale=1.15)),\n                         (\'Smaller\', lambda: self.change(scale=1 / 1.15)), (\'Add\', lambda: self.add_photo(\n                             tint=(random.random() * .7 + .2, random.random() * .7 + .2, random.random() * .7 + .2), caption=\'New\'))):\n            b = Button(text=text, font_size=26)\n            b.bind(on_release=lambda _b, f=fn: f())\n            bar.add_widget(b)\n        root = FloatLayout()\n        root.add_widget(self.field)\n        root.add_widget(bar)\n        return root\n\n    def add_photo(self, **kw):\n        w = Window.width or 400\n        h = Window.height or 700\n        p = Photo(pos=(random.randint(10, max(11, int(w - W - 10))), random.randint(110, max(111, int(h - H - 10)))),\n                  rotation=random.randint(-25, 25), **kw)\n        self.field.add_widget(p)\n        self.selected = p\n\n    def change(self, rotation=0, scale=1.0):\n        p = self.selected\n        if p is None:\n            return\n        p.rotation += rotation\n        p.scale = min(3.0, max(0.3, p.scale * scale))\n\n\nPicturesApp().run()\n'}
 
 SAMPLES['GPS (plyer)'] = "from kivy.lang import Builder\nfrom plyer import gps\nfrom kivy.app import App\nfrom kivy.properties import StringProperty\nfrom kivy.clock import mainthread\n\nkv = '''\nBoxLayout:\n    orientation: 'vertical'\n    Label:\n        text: app.gps_location\n    Label:\n        text: app.gps_status\n    BoxLayout:\n        size_hint_y: None\n        height: '48dp'\n        padding: '4dp'\n        ToggleButton:\n            text: 'Start' if self.state == 'normal' else 'Stop'\n            on_state:\n                app.start(1000, 0) if self.state == 'down' else app.stop()\n'''\n\n\nclass GpsTest(App):\n    gps_location = StringProperty()\n    gps_status = StringProperty('Press Start to get GPS location updates')\n\n    def build(self):\n        try:\n            gps.configure(on_location=self.on_location, on_status=self.on_status)\n        except NotImplementedError:\n            self.gps_status = 'GPS is not available here'\n        return Builder.load_string(kv)\n\n    def start(self, minTime, minDistance):\n        gps.start(minTime, minDistance)\n\n    def stop(self):\n        gps.stop()\n\n    @mainthread\n    def on_location(self, **kwargs):\n        self.gps_location = '\\n'.join('{}={}'.format(k, v) for k, v in kwargs.items())\n\n    @mainthread\n    def on_status(self, stype, status):\n        self.gps_status = 'type={}\\n{}'.format(stype, status)\n\n\nGpsTest().run()\n"
+
+SAMPLES['Bad Apple (video)'] = r'''# BAD APPLE video player (Kivy + ffpyplayer).
+# Put bad_apple.mp4 in your Download folder. Volume up! Tap the screen to pause / play.
+import os
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.metrics import sp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
+
+PATH = '/sdcard/Download/bad_apple.mp4'
+
+
+def keep_awake():
+    try:                                  # the screen must not switch off during a 3.5 minute video
+        from android.runnable import run_on_ui_thread
+        from jnius import autoclass
+
+        @run_on_ui_thread
+        def go():
+            autoclass('org.kivy.android.PythonActivity').mActivity.getWindow().addFlags(128)   # KEEP_SCREEN_ON
+        go()
+    except Exception:
+        pass
+
+
+def mmss(t):
+    t = max(0, int(t or 0))
+    return '%d:%02d' % (t // 60, t % 60)
+
+
+class PlayerApp(App):
+    def build(self):
+        Window.clearcolor = (0, 0, 0, 1)
+        keep_awake()
+        root = BoxLayout(orientation='vertical')
+        self.info = Label(text='', font_size=sp(15), size_hint=(1, None), height=sp(36), color=(0.8, 0.8, 0.8, 1))
+        try:
+            from kivy.core.video import Video as Provider
+            provider = Provider.__name__
+        except Exception:
+            provider = 'none'
+        if provider == 'VideoNull' or provider == 'none':
+            root.add_widget(Label(text='This build has no video decoder.', font_size=sp(18)))
+            return root
+        if not os.path.exists(PATH):
+            root.add_widget(Label(text='Video not found:\n' + PATH + '\n\nPut bad_apple.mp4 in your Download folder,\n'
+                                  'allow storage access, and press Run again.', font_size=sp(16), halign='center'))
+            return root
+        from kivy.uix.video import Video
+        self.video = Video(source=PATH, state='play', options={'eos': 'stop'})
+        self.video.bind(on_touch_down=self.tap)
+        root.add_widget(self.video)
+        root.add_widget(self.info)
+        Clock.schedule_interval(self.tick, 0.5)
+        return root
+
+    def tap(self, video, touch):
+        if not video.collide_point(*touch.pos):
+            return False
+        video.state = 'pause' if video.state == 'play' else 'play'   # (after the end, a tap plays it again)
+        return True
+
+    def tick(self, dt):
+        v = self.video
+        self.info.text = '%s  %s / %s    (tap = pause / play)' % ('PLAYING' if v.state == 'play' else 'PAUSED',
+                                                                  mmss(v.position), mmss(v.duration))
+
+
+PlayerApp().run()
+'''
 
 BG = (0.11, 0.12, 0.16, 1)
 EXAMPLES_ENTRY = 'Kivy examples...'
@@ -505,14 +578,53 @@ class LiteApp(App):
         except Exception:
             go()
 
+    # ---- storage (0.9.5): Android must allow reading videos / photos / music BEFORE a script opens /sdcard files
+    STORAGE_RE = re.compile(r'/sdcard|/storage/', re.I)
+
+    def storage_perms(self):
+        try:
+            from jnius import autoclass
+            sdk = autoclass('android.os.Build$VERSION').SDK_INT
+        except Exception:
+            sdk = 0
+        if sdk >= 33:
+            return ['android.permission.READ_MEDIA_VIDEO', 'android.permission.READ_MEDIA_IMAGES',
+                    'android.permission.READ_MEDIA_AUDIO']
+        return ['android.permission.READ_EXTERNAL_STORAGE']
+
+    def storage_allowed(self):
+        try:
+            from android.permissions import check_permission
+            return all(bool(check_permission(p)) for p in self.storage_perms())
+        except Exception:
+            return True                    # not Android (or no permission module): just go on
+
+    def ask_storage_then(self, go):
+        try:
+            from android.permissions import request_permissions
+
+            def done(perms, grants):       # called from another thread -> hop to the Kivy thread
+                ok = bool(grants) and any(grants)
+                Clock.schedule_once(lambda dt: go() if ok else self.append(
+                    '[Storage not allowed. Press Run again and tap Allow, or turn on Photos and videos for PyOut Lite in Android Settings > Apps > PyOut Lite > Permissions.]\n'), 0)
+            self.append('[This program reads files from your phone storage. Tap Allow, and it starts right after.]\n')
+            request_permissions(self.storage_perms(), done)
+        except Exception:
+            go()
+
     def run_code(self, *_):
         self.set_out('')
         self.show_frame(False)
         if not self.example_path and where_to_run(self.code.text) == 'termux':
             self.run_remote(self.code.text)
             return
-        if self.CAMERA_RE.search(self.code.text) and not self.camera_allowed():
-            self.ask_camera_then(self.run_now)
+        need_cam = bool(self.CAMERA_RE.search(self.code.text)) and not self.camera_allowed()
+        need_sto = bool(self.STORAGE_RE.search(self.code.text)) and not self.storage_allowed()
+        if need_cam:
+            self.ask_camera_then((lambda: self.ask_storage_then(self.run_now)) if need_sto else self.run_now)
+            return
+        if need_sto:
+            self.ask_storage_then(self.run_now)
             return
         self.run_now()
 
