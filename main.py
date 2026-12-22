@@ -1,9 +1,10 @@
-# PyOut Lite v0.9.5: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
+# PyOut Lite v0.9.6: Python and Kivy live INSIDE this app (no Termux, no Ubuntu).
 # New in 0.6: scripts that need libraries Lite does not carry (TensorFlow, PyTorch, OpenCV, numpy,
 # scikit-learn, Open3D ...) are sent to the PyOut runner in Termux, and the output (text, pictures,
 # even windows) comes back into this app. First line  # pyout: desktop  forces Termux,  # pyout: lite  forces Lite.
 # New in 0.9: Samples lists EVERY official Kivy example (categories + one ALL list), plus the PyOut samples.
 # The examples ride inside the app as kivy_examples.zip and are unpacked on first start (Android's build turns .py into .pyc).
+# New in 0.9.6: Android is asked only for the file types a program really opens (video / music / photos), and a 'No' really blocks the run.
 # New in 0.9.5: a script that reads /sdcard or /storage files makes Android ask for storage access first; Samples has a Bad Apple video player.
 # New in 0.9.3: a program that needs a module Lite does not carry gets a short plain message, not a traceback.
 # Type Python, press Run. Plain scripts print here. Kivy apps (App().run()) open as a full
@@ -581,34 +582,41 @@ class LiteApp(App):
     # ---- storage (0.9.5): Android must allow reading videos / photos / music BEFORE a script opens /sdcard files
     STORAGE_RE = re.compile(r'/sdcard|/storage/', re.I)
 
-    def storage_perms(self):
+    MEDIA_KINDS = (
+        ('video', 'android.permission.READ_MEDIA_VIDEO', r'\.(?:mp4|mkv|avi|mov|webm|3gp|mpg|mpeg|m4v)\b'),
+        ('audio', 'android.permission.READ_MEDIA_AUDIO', r'\.(?:mp3|wav|ogg|m4a|flac|aac|opus|wma)\b'),
+        ('images', 'android.permission.READ_MEDIA_IMAGES', r'\.(?:jpg|jpeg|png|webp|gif|bmp|heic)\b'),
+    )
+
+    def storage_perms(self, code=''):
+        """only what this program needs: Android 13+ -> by file type it names; older Android -> the one storage permission"""
         try:
             from jnius import autoclass
             sdk = autoclass('android.os.Build$VERSION').SDK_INT
         except Exception:
             sdk = 0
         if sdk >= 33:
-            return ['android.permission.READ_MEDIA_VIDEO', 'android.permission.READ_MEDIA_IMAGES',
-                    'android.permission.READ_MEDIA_AUDIO']
+            need = [perm for _k, perm, rx in self.MEDIA_KINDS if re.search(rx, code or '', re.I)]
+            return need or [perm for _k, perm, _rx in self.MEDIA_KINDS]      # no file type visible in the code: ask for all three
         return ['android.permission.READ_EXTERNAL_STORAGE']
 
-    def storage_allowed(self):
+    def storage_allowed(self, code=''):
         try:
             from android.permissions import check_permission
-            return all(bool(check_permission(p)) for p in self.storage_perms())
+            return all(bool(check_permission(p)) for p in self.storage_perms(code))
         except Exception:
             return True                    # not Android (or no permission module): just go on
 
-    def ask_storage_then(self, go):
+    def ask_storage_then(self, go, code=''):
         try:
             from android.permissions import request_permissions
 
             def done(perms, grants):       # called from another thread -> hop to the Kivy thread
-                ok = bool(grants) and any(grants)
+                ok = bool(grants) and all(grants)      # the same rule as storage_allowed()
                 Clock.schedule_once(lambda dt: go() if ok else self.append(
                     '[Storage not allowed. Press Run again and tap Allow, or turn on Photos and videos for PyOut Lite in Android Settings > Apps > PyOut Lite > Permissions.]\n'), 0)
             self.append('[This program reads files from your phone storage. Tap Allow, and it starts right after.]\n')
-            request_permissions(self.storage_perms(), done)
+            request_permissions(self.storage_perms(code), done)
         except Exception:
             go()
 
@@ -619,12 +627,12 @@ class LiteApp(App):
             self.run_remote(self.code.text)
             return
         need_cam = bool(self.CAMERA_RE.search(self.code.text)) and not self.camera_allowed()
-        need_sto = bool(self.STORAGE_RE.search(self.code.text)) and not self.storage_allowed()
+        need_sto = bool(self.STORAGE_RE.search(self.code.text)) and not self.storage_allowed(self.code.text)
         if need_cam:
-            self.ask_camera_then((lambda: self.ask_storage_then(self.run_now)) if need_sto else self.run_now)
+            self.ask_camera_then((lambda: self.ask_storage_then(self.run_now, self.code.text)) if need_sto else self.run_now)
             return
         if need_sto:
-            self.ask_storage_then(self.run_now)
+            self.ask_storage_then(self.run_now, self.code.text)
             return
         self.run_now()
 
