@@ -38,6 +38,13 @@ jobs:
           rm -rf kx
           echo "py files inside kivy_examples.zip:" && unzip -l kivy_examples.zip | grep -c '\.py$'
           test "$(unzip -l kivy_examples.zip | grep -c '\.py$')" -gt 50 || { echo "Kivy examples are missing"; exit 1; }
+      - name: Make fonts with emoji
+        run: |
+          pip install "fonttools==4.55.3"
+          pip download "kivy==2.3.0" --no-deps --only-binary=:all: -d /tmp/kivywhl
+          unzip -oq /tmp/kivywhl/*.whl 'kivy/data/fonts/*' -d /tmp/kivyfonts
+          curl -fsSL --retry 3 -o /tmp/NotoEmoji.ttf "https://github.com/google/fonts/raw/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf"
+          python .github/make_fonts.py /tmp/NotoEmoji.ttf /tmp/kivyfonts/kivy/data/fonts fonts
       - name: Cache Buildozer downloads
         uses: actions/cache@v4
         with:
